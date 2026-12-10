@@ -1,5 +1,6 @@
 import CoreML
 import Foundation
+import AudioCommon
 import NaturalLanguage
 
 /// Multilingual phonemizer for Kokoro TTS.
@@ -583,9 +584,10 @@ public final class KokoroPhonemizer {
                 var maxId = 0
                 var maxVal: Float = -.infinity
                 if logits.dataType == .float16 {
-                    let lPtr = logits.dataPointer.assumingMemoryBound(to: Float16.self)
+                    // Float16 is unavailable on x86_64; read the raw bits (see AudioCommon/Float16Bridge.swift).
+                    let lPtr = logits.dataPointer.assumingMemoryBound(to: UInt16.self)
                     for v in 0..<vocabSize {
-                        let val = Float(lPtr[lastOffset + v])
+                        let val = float16BitsToFloat(lPtr[lastOffset + v])
                         if val > maxVal { maxVal = val; maxId = v }
                     }
                 } else {

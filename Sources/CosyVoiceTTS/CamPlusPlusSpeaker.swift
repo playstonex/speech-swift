@@ -35,6 +35,7 @@ public final class CamPlusPlusSpeaker {
         modelId: String = CamPlusPlusSpeaker.defaultModelId,
         cacheDir: URL? = nil,
         offlineMode: Bool = false,
+        computeUnits: MLComputeUnits = .cpuAndNeuralEngine,
         downloadOptions: DownloadOptions = .init(),
         progressHandler: ((Double, String) -> Void)? = nil
     ) async throws -> CamPlusPlusSpeaker {
@@ -67,7 +68,9 @@ public final class CamPlusPlusSpeaker {
         }
 
         let mlConfig = MLModelConfiguration()
-        mlConfig.computeUnits = CoreMLComputeUnitsResolver.resolved(default: .cpuAndNeuralEngine)
+        // `.cpuOnly` skips the on-device Neural Engine compile, which took ~47 s
+        // on first load (M-series Mac); the model is small enough for the CPU.
+        mlConfig.computeUnits = CoreMLComputeUnitsResolver.resolved(default: computeUnits)
 
         let mlModel: MLModel
         do {
@@ -120,7 +123,8 @@ public final class CamPlusPlusSpeaker {
             shape: [1, targetFrames as NSNumber, 80],
             dataType: .float16
         )
-        let melPtr = melArray.dataPointer.assumingMemoryBound(to: Float16.self)
+        // Float16 is unavailable on x86_64; write the raw bits (see AudioCommon/Float16Bridge.swift).
+        let melPtr = melArray.dataPointer.assumingMemoryBound(to: UInt16.self)
 
         if nFrames >= targetFrames {
             // Center-crop: take the middle 500 frames
@@ -128,14 +132,14 @@ public final class CamPlusPlusSpeaker {
             for i in 0..<(targetFrames * 80) {
                 let frame = i / 80
                 let bin = i % 80
-                melPtr[i] = Float16(melSpec[(offset + frame) * 80 + bin])
+                melPtr[i] = float32ToFloat16Bits(melSpec[(offset + frame) * 80 + bin])
             }
         } else {
             // Tile: repeat mel frames to fill targetFrames
             for i in 0..<(targetFrames * 80) {
                 let frame = (i / 80) % nFrames
                 let bin = i % 80
-                melPtr[i] = Float16(melSpec[frame * 80 + bin])
+                melPtr[i] = float32ToFloat16Bits(melSpec[frame * 80 + bin])
             }
         }
 
@@ -151,9 +155,12 @@ public final class CamPlusPlusSpeaker {
         }
 
         var embedding = [Float](repeating: 0, count: Self.embeddingDim)
-        let embPtr = embArray.dataPointer.assumingMemoryBound(to: Float16.self)
-        for i in 0..<Self.embeddingDim {
-            embedding[i] = Float(embPtr[i])
+        if embArray.dataType == .float16 {
+            let embPtr = embArray.dataPointer.assumingMemoryBound(to: UInt16.self)
+            for i in 0..<Self.embeddingDim { embedding[i] = float16BitsToFloat(embPtr[i]) }
+        } else {
+            let embPtr = embArray.dataPointer.assumingMemoryBound(to: Float.self)
+            for i in 0..<Self.embeddingDim { embedding[i] = embPtr[i] }
         }
 
         return embedding

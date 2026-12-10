@@ -76,7 +76,8 @@ class KokoroNetwork {
 
         let lengthSamples: Int
         if audioLen.dataType == .float16 {
-            lengthSamples = Int(Float(audioLen.dataPointer.assumingMemoryBound(to: Float16.self).pointee))
+            // Float16 is unavailable on x86_64; read the raw bits (see AudioCommon/Float16Bridge.swift).
+            lengthSamples = Int(float16BitsToFloat(audioLen.dataPointer.assumingMemoryBound(to: UInt16.self).pointee))
         } else if audioLen.dataType == .int32 {
             lengthSamples = Int(audioLen.dataPointer.assumingMemoryBound(to: Int32.self).pointee)
         } else {
